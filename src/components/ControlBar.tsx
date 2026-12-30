@@ -1,8 +1,11 @@
-import { Filter, Globe, Mountain, X } from 'lucide-react';
+import { Filter, Globe, Mountain, Sparkles, X } from 'lucide-react';
 import type { MineralTypeOption } from '../lib/aggregator';
+import { LAST_IMPORT_FILTER_VALUE } from '../lib/importDiff';
 import type { CountryGroup, MineGroup } from '../types/mineral';
 
 interface ControlBarProps {
+  isAdmin?: boolean;
+  lastImportCount?: number;
   mineralOptions: MineralTypeOption[];
   mineralFilter: string;
   onMineralFilterChange: (value: string) => void;
@@ -18,6 +21,8 @@ interface ControlBarProps {
 }
 
 export function ControlBar({
+  isAdmin = false,
+  lastImportCount = 0,
   mineralOptions,
   mineralFilter,
   onMineralFilterChange,
@@ -32,6 +37,7 @@ export function ControlBar({
   totalCount,
 }: ControlBarProps) {
   const isFiltered = Boolean(mineralFilter);
+  const isLastImportSelected = mineralFilter === LAST_IMPORT_FILTER_VALUE;
 
   return (
     <nav className="control-bar" aria-label="地図の絞り込みと移動">
@@ -47,18 +53,38 @@ export function ControlBar({
           onChange={(e) => onMineralFilterChange(e.target.value)}
         >
           <option value="">すべての鉱物（{totalCount}件）</option>
+          {isAdmin && (
+            <option value={LAST_IMPORT_FILTER_VALUE}>
+              今回取り込んだもの（{lastImportCount}件）
+            </option>
+          )}
           {mineralOptions.map((opt) => (
             <option key={opt.name} value={opt.name}>
               {opt.name}（{opt.count}）
             </option>
           ))}
         </select>
+
+        {isAdmin && lastImportCount > 0 && (
+          <button
+            type="button"
+            className={`last-import-chip ${isLastImportSelected ? 'is-active' : ''}`}
+            onClick={() =>
+              onMineralFilterChange(isLastImportSelected ? '' : LAST_IMPORT_FILTER_VALUE)
+            }
+            title="今回取り込んだ標本だけを表示します"
+          >
+            <Sparkles size={13} />
+            <span>今回取込 ({lastImportCount})</span>
+          </button>
+        )}
+
         <button
           type="button"
           className={`clear-filter-btn ${isFiltered ? 'is-active' : ''}`}
           onClick={onClearMineralFilter}
           disabled={!isFiltered}
-          title="鉱物種の絞り込みを解除します"
+          title="絞り込みを解除します"
         >
           <X size={13} />
           <span>絞り込み解除</span>

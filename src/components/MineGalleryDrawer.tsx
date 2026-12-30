@@ -1,21 +1,34 @@
 import { ChevronLeft, ChevronRight, ExternalLink, Gem, X } from 'lucide-react';
 import { useEffect, useRef, useState, type WheelEvent } from 'react';
+import { resolveAssetUrl, type AssetBasePrefix } from '../lib/assetPath';
+import { getSpecimenKey } from '../lib/importDiff';
 import { getInstagramLinkBehavior } from '../lib/instagramLink';
 import type { MineGroup, SpecimenRecord } from '../types/mineral';
 
 interface MineGalleryDrawerProps {
   mine: MineGroup;
+  assetBasePrefix?: AssetBasePrefix;
+  highlightedKeys?: Set<string>;
   onClose: () => void;
 }
 
-function SpecimenCard({ specimen }: { specimen: SpecimenRecord }) {
+function SpecimenCard({
+  specimen,
+  assetBasePrefix,
+  isNew,
+}: {
+  specimen: SpecimenRecord;
+  assetBasePrefix: AssetBasePrefix;
+  isNew: boolean;
+}) {
   const [imgFailed, setImgFailed] = useState(false);
   const linkInfo = getInstagramLinkBehavior(specimen.permalink);
-  const hasImage = Boolean(specimen.thumbnailUrl) && !imgFailed;
+  const resolvedThumb = resolveAssetUrl(specimen.thumbnailUrl, assetBasePrefix);
+  const hasImage = Boolean(resolvedThumb) && !imgFailed;
   const displayDate = specimen.timestamp ? specimen.timestamp.slice(0, 10).replace(/-/g, '/') : '';
 
   return (
-    <article className="specimen-card">
+    <article className={`specimen-card ${isNew ? 'is-new-import' : ''}`}>
       <a
         href={linkInfo.href}
         target={linkInfo.target}
@@ -26,7 +39,7 @@ function SpecimenCard({ specimen }: { specimen: SpecimenRecord }) {
       >
         {hasImage ? (
           <img
-            src={specimen.thumbnailUrl}
+            src={resolvedThumb}
             alt={specimen.mineralNameJa}
             loading="lazy"
             onError={() => setImgFailed(true)}
@@ -41,6 +54,7 @@ function SpecimenCard({ specimen }: { specimen: SpecimenRecord }) {
             </span>
           </div>
         )}
+        {isNew && <span className="specimen-new-badge">今回取込</span>}
         <span className="specimen-reel-tag">
           <ExternalLink size={10} />
           <span>{specimen.shortcode ? 'リール' : 'Instagram'}</span>
@@ -63,7 +77,12 @@ function SpecimenCard({ specimen }: { specimen: SpecimenRecord }) {
   );
 }
 
-export function MineGalleryDrawer({ mine, onClose }: MineGalleryDrawerProps) {
+export function MineGalleryDrawer({
+  mine,
+  assetBasePrefix = './',
+  highlightedKeys,
+  onClose,
+}: MineGalleryDrawerProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -139,7 +158,12 @@ export function MineGalleryDrawer({ mine, onClose }: MineGalleryDrawerProps) {
 
       <div ref={trackRef} className="mine-gallery-track" onWheel={handleWheel}>
         {mine.specimens.map((specimen) => (
-          <SpecimenCard key={`${specimen.id}-${specimen.shortcode}`} specimen={specimen} />
+          <SpecimenCard
+            key={`${specimen.id}-${specimen.shortcode}`}
+            specimen={specimen}
+            assetBasePrefix={assetBasePrefix}
+            isNew={Boolean(highlightedKeys?.has(getSpecimenKey(specimen)))}
+          />
         ))}
       </div>
     </section>

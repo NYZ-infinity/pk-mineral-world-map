@@ -79,6 +79,10 @@ export interface SyncSettings {
   accessToken: string;
   igUserId: string;
   fullSync: boolean;
+  githubOwner: string;
+  githubRepo: string;
+  githubBranch: string;
+  githubToken: string;
 }
 
 export interface SyncProgress {

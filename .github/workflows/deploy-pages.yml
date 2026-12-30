@@ -38,6 +38,8 @@ jobs:
           else
             echo "INSTAGRAM_ACCESS_TOKEN not set; using existing public/data/minerals.json"
           fi
+      - name: Cache remote thumbnails locally
+        run: node scripts/cache-thumbnails.mjs
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

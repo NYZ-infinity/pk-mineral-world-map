@@ -1,5 +1,6 @@
-import { Download, RefreshCw, RotateCcw, Upload, X } from 'lucide-react';
+import { Download, KeyRound, RefreshCw, RotateCcw, Upload, X } from 'lucide-react';
 import { useRef, useState, type ChangeEvent } from 'react';
+import { getActiveAdminUsername, updateAdminCredentials } from '../lib/adminAuth';
 import type { ApiMode, MineralDataset, SyncSettings } from '../types/mineral';
 
 interface SyncSettingsModalProps {
@@ -13,7 +14,7 @@ interface SyncSettingsModalProps {
   onSaveOnly: (nextSettings: SyncSettings) => void;
   onExportJson: () => void;
   onImportJson: (file: File) => void;
-  onResetToSeed: () => void;
+  onResetToPublished: () => void;
 }
 
 export function SyncSettingsModal({
@@ -27,12 +28,21 @@ export function SyncSettingsModal({
   onSaveOnly,
   onExportJson,
   onImportJson,
-  onResetToSeed,
+  onResetToPublished,
 }: SyncSettingsModalProps) {
   const [apiMode, setApiMode] = useState<ApiMode>(settings.apiMode);
   const [accessToken, setAccessToken] = useState(settings.accessToken);
   const [igUserId, setIgUserId] = useState(settings.igUserId);
   const [fullSync, setFullSync] = useState(settings.fullSync);
+  const [githubOwner, setGithubOwner] = useState(settings.githubOwner || 'NYZ-infinity');
+  const [githubRepo, setGithubRepo] = useState(settings.githubRepo || 'pk-mineral-world-map');
+  const [githubBranch, setGithubBranch] = useState(settings.githubBranch || 'main');
+  const [githubToken, setGithubToken] = useState(settings.githubToken || '');
+
+  const [newAdminId, setNewAdminId] = useState(getActiveAdminUsername());
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [credStatus, setCredStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
@@ -42,6 +52,10 @@ export function SyncSettingsModal({
     accessToken: accessToken.trim(),
     igUserId: igUserId.trim(),
     fullSync,
+    githubOwner: githubOwner.trim(),
+    githubRepo: githubRepo.trim(),
+    githubBranch: githubBranch.trim() || 'main',
+    githubToken: githubToken.trim(),
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -52,11 +66,25 @@ export function SyncSettingsModal({
     }
   };
 
+  const handleUpdateCredentials = async () => {
+    setCredStatus(null);
+    try {
+      await updateAdminCredentials(newAdminId, newAdminPassword);
+      setNewAdminPassword('');
+      setCredStatus({ kind: 'ok', text: '管理者ID・パスワードをこのブラウザに保存しました。' });
+    } catch (err) {
+      setCredStatus({
+        kind: 'err',
+        text: err instanceof Error ? err.message : '更新に失敗しました。',
+      });
+    }
+  };
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
       <div className="modal-panel">
         <div className="modal-header">
-          <h2 id="settings-modal-title">Instagram連携・データ管理</h2>
+          <h2 id="settings-modal-title">管理者設定（連携・本番反映・認証）</h2>
           <button type="button" className="drawer-close-btn" onClick={onClose} aria-label="閉じる">
             <X size={16} />
           </button>
@@ -64,6 +92,8 @@ export function SyncSettingsModal({
 
         <div className="modal-body">
           {noticeMessage && <div className="modal-hint-banner">{noticeMessage}</div>}
+
+          <div className="settings-section-heading">1. Instagram Graph API 連携</div>
 
           <div className="form-field">
             <label htmlFor="api-mode-select">API連携方式</label>
@@ -74,7 +104,7 @@ export function SyncSettingsModal({
             >
               <option value="auto">自動判定（トークン入力時は直接接続 / 未入力時は /api/sync）</option>
               <option value="instagram_login">Instagram Graph API（Instagramログイン版）</option>
-              <option value="facebook_graph">Instagram Graph API（Facebookログイン版・IGユーザーID要）</option>
+              <option value="facebook_graph">Instagram Graph API（Facebookログイン版・IGユーザーID自動検出）</option>
               <option value="vercel">サーバーAPI経由（Vercel /api/sync）</option>
             </select>
           </div>
@@ -82,7 +112,7 @@ export function SyncSettingsModal({
           {apiMode !== 'vercel' && (
             <>
               <div className="form-field">
-                <label htmlFor="ig-token-input">アクセストークン（このブラウザ内にのみ保存）</label>
+                <label htmlFor="ig-token-input">Instagram アクセストークン（このブラウザ内にのみ保存）</label>
                 <input
                   id="ig-token-input"
                   type="password"
@@ -115,19 +145,101 @@ export function SyncSettingsModal({
             <span>全件再取り込みを実行する（通常は差分のみ高速取得）</span>
           </label>
 
+          <div className="modal-section-divider" />
+
+          <div className="settings-section-heading">2. 一般サイトへの本番反映（GitHub 自動デプロイ）</div>
+
+          <div className="settings-row-3">
+            <div className="form-field">
+              <label htmlFor="gh-owner-input">オーナー</label>
+              <input
+                id="gh-owner-input"
+                type="text"
+                value={githubOwner}
+                onChange={(e) => setGithubOwner(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="gh-repo-input">リポジトリ</label>
+              <input
+                id="gh-repo-input"
+                type="text"
+                value={githubRepo}
+                onChange={(e) => setGithubRepo(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="gh-branch-input">ブランチ</label>
+              <input
+                id="gh-branch-input"
+                type="text"
+                value={githubBranch}
+                onChange={(e) => setGithubBranch(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="gh-token-input">GitHub トークン（Fine-grained PAT / Contents: Read and write）</label>
+            <input
+              id="gh-token-input"
+              type="password"
+              placeholder="github_pat_... または ghp_..."
+              value={githubToken}
+              onChange={(e) => setGithubToken(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+
           <div className="modal-note">
-            <strong>運用メモ（公開時の安全性）:</strong>
-            <br />
-            一般公開サイト（GitHub Pages / Vercel）でトークンを第三者に公開したくない場合は、
-            <code>npm run sync -- --download-thumbnails</code> で生成した
-            <code>minerals.json</code> を配置するか、Vercel の環境変数
-            <code>INSTAGRAM_ACCESS_TOKEN</code> に設定してご利用ください。
+            トークンはすべてお使いのブラウザ内（<code>localStorage</code>）にのみ保存され、一般公開サイトへは一切送信・公開されません。
           </div>
 
           <div className="modal-section-divider" />
 
+          <div className="settings-section-heading">3. 管理者ログインID・パスワード変更</div>
+          <div className="settings-row-2">
+            <div className="form-field">
+              <label htmlFor="new-admin-id">新しい管理者ID</label>
+              <input
+                id="new-admin-id"
+                type="text"
+                value={newAdminId}
+                onChange={(e) => setNewAdminId(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="new-admin-pass">新しいパスワード（6文字以上）</label>
+              <input
+                id="new-admin-pass"
+                type="password"
+                placeholder="変更する場合のみ入力"
+                value={newAdminPassword}
+                onChange={(e) => setNewAdminPassword(e.target.value)}
+                autoComplete="new-password"
+              />
+            </div>
+          </div>
+          <div className="modal-btn-row">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void handleUpdateCredentials()}
+            >
+              <KeyRound size={14} />
+              <span>ログイン情報を更新</span>
+            </button>
+          </div>
+          {credStatus && (
+            <div className={credStatus.kind === 'ok' ? 'modal-note' : 'login-error'}>
+              {credStatus.text}
+            </div>
+          )}
+
+          <div className="modal-section-divider" />
+
           <div className="form-field">
-            <label>データの書き出し・読み込み（現在: {dataset.specimens.length}件）</label>
+            <label>下書きデータの操作（現在: {dataset.specimens.length}件）</label>
             <div className="modal-btn-row">
               <button type="button" className="btn-secondary" onClick={onExportJson}>
                 <Download size={14} />
@@ -148,9 +260,9 @@ export function SyncSettingsModal({
                 onChange={handleFileChange}
                 style={{ display: 'none' }}
               />
-              <button type="button" className="btn-danger-outline" onClick={onResetToSeed}>
+              <button type="button" className="btn-danger-outline" onClick={onResetToPublished}>
                 <RotateCcw size={14} />
-                <span>初期データに戻す</span>
+                <span>本番データに戻す</span>
               </button>
             </div>
           </div>

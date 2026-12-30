@@ -1,5 +1,6 @@
 import { getCountryByCode } from '../data/countries';
 import type { CountryGroup, MineGroup, SpecimenRecord } from '../types/mineral';
+import { getSpecimenKey, LAST_IMPORT_FILTER_VALUE } from './importDiff';
 
 export interface MineralTypeOption {
   name: string;
@@ -8,10 +9,15 @@ export interface MineralTypeOption {
 
 export function filterSpecimens(
   specimens: SpecimenRecord[],
-  mineralFilter: string
+  mineralFilter: string,
+  lastImportKeys?: Set<string>
 ): SpecimenRecord[] {
   const trimmed = mineralFilter.trim();
   if (!trimmed) return specimens;
+  if (trimmed === LAST_IMPORT_FILTER_VALUE) {
+    if (!lastImportKeys || lastImportKeys.size === 0) return [];
+    return specimens.filter((s) => lastImportKeys.has(getSpecimenKey(s)));
+  }
   return specimens.filter((s) => s.mineralTypes.includes(trimmed));
 }
 

@@ -9,7 +9,7 @@ import { parseInstagramCaption, type ParsedSpecimenDraft } from './captionParser
 import { geocodeDrafts } from './geocoder';
 import { resolveFacebookIgUserId } from './graphAuth';
 
-export const DATASET_STORAGE_KEY = 'pk_mineral_dataset_v1';
+export const DATASET_STORAGE_KEY = 'pk_mineral_admin_draft_v1';
 export const SETTINGS_STORAGE_KEY = 'pk_mineral_sync_settings_v1';
 
 export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
@@ -17,6 +17,10 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   accessToken: '',
   igUserId: '',
   fullSync: false,
+  githubOwner: 'NYZ-infinity',
+  githubRepo: 'pk-mineral-world-map',
+  githubBranch: 'main',
+  githubToken: '',
 };
 
 export function loadSavedSettings(): SyncSettings {
@@ -42,7 +46,9 @@ export function saveSettings(settings: SyncSettings): void {
 export function loadSavedDataset(): MineralDataset | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(DATASET_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(DATASET_STORAGE_KEY) ||
+      localStorage.getItem('pk_mineral_dataset_v1');
     if (!raw) return null;
     const parsed = JSON.parse(raw) as MineralDataset;
     if (!parsed || !Array.isArray(parsed.specimens)) return null;
@@ -64,6 +70,7 @@ export function saveDataset(dataset: MineralDataset): void {
 export function clearSavedDataset(): void {
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem(DATASET_STORAGE_KEY);
+  localStorage.removeItem('pk_mineral_dataset_v1');
 }
 
 export async function loadSeedDataset(): Promise<MineralDataset> {

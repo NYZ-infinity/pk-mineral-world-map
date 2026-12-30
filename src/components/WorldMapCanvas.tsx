@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css';
 import { ArrowLeft, MapPin } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { computeCountryMarkerDiameter } from '../lib/aggregator';
+import { getSpecimenKey } from '../lib/importDiff';
 import type { CountryGroup, MineGroup, ViewMode } from '../types/mineral';
 
 interface WorldMapCanvasProps {
@@ -11,6 +12,7 @@ interface WorldMapCanvasProps {
   selectedCountry: CountryGroup | null;
   selectedMine: MineGroup | null;
   mineralFilter: string;
+  highlightedKeys?: Set<string>;
   isLoading?: boolean;
   onSelectCountry: (countryCode: string) => void;
   onSelectMine: (mineKey: string) => void;
@@ -29,36 +31,39 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function createCountryIcon(count: number, maxCount: number): L.DivIcon {
+function createCountryIcon(count: number, maxCount: number, hasNew: boolean): L.DivIcon {
   const diameter = computeCountryMarkerDiameter(count, maxCount);
   const fontSize = diameter >= 52 ? 15 : diameter >= 40 ? 13 : 11;
+  const newTag = hasNew ? '<span class="pk-new-pill">NEW</span>' : '';
   return L.divIcon({
     className: 'pk-country-marker-wrap',
     iconSize: [diameter, diameter],
     iconAnchor: [diameter / 2, diameter / 2],
-    html: `<div class="pk-country-dot" style="font-size:${fontSize}px">${count}</div>`,
+    html: `<div class="pk-country-dot ${hasNew ? 'has-new' : ''}" style="font-size:${fontSize}px">${count}${newTag}</div>`,
   });
 }
 
-function createMineIcon(count: number, isSelected: boolean): L.DivIcon {
-  const fill = isSelected ? '#dc2626' : '#0f766e';
+function createMineIcon(count: number, isSelected: boolean, hasNew: boolean): L.DivIcon {
+  const fill = isSelected ? '#dc2626' : hasNew ? '#059669' : '#0f766e';
   const stroke = '#ffffff';
   const size = isSelected ? 34 : 28;
   const badgeHtml =
     count > 1 ? `<span class="pk-mine-badge">${count}</span>` : '';
-  const pulseHtml = isSelected ? '<span class="pk-mine-pulse"></span>' : '';
+  const newTag = hasNew ? '<span class="pk-new-pill is-mine">NEW</span>' : '';
+  const pulseHtml = isSelected || hasNew ? '<span class="pk-mine-pulse"></span>' : '';
 
   return L.divIcon({
     className: 'pk-mine-marker-wrap',
     iconSize: [size, size],
     iconAnchor: [size / 2, size - 2],
     html: `
-      <div class="pk-mine-triangle ${isSelected ? 'is-selected' : ''}" style="width:${size}px;height:${size}px;">
+      <div class="pk-mine-triangle ${isSelected ? 'is-selected' : ''} ${hasNew ? 'has-new' : ''}" style="width:${size}px;height:${size}px;">
         ${pulseHtml}
         <svg width="${size}" height="${size}" viewBox="0 0 32 30" aria-hidden="true">
           <polygon points="16,2 30,27 2,27" fill="${fill}" stroke="${stroke}" stroke-width="2.4" stroke-linejoin="round" style="filter:drop-shadow(0 3px 5px rgba(15,23,42,0.35));" />
         </svg>
         ${badgeHtml}
+        ${newTag}
       </div>
     `,
   });
@@ -70,6 +75,7 @@ export function WorldMapCanvas({
   selectedCountry,
   selectedMine,
   mineralFilter,
+  highlightedKeys,
   isLoading = false,
   onSelectCountry,
   onSelectMine,
@@ -128,14 +134,19 @@ export function WorldMapCanvas({
     if (viewMode === 'world' || !selectedCountry) {
       const maxCount = countries.reduce((max, c) => Math.max(max, c.count), 1);
       for (const country of countries) {
+        const hasNew =
+          Boolean(highlightedKeys && highlightedKeys.size > 0) &&
+          country.mines.some((m) =>
+            m.specimens.some((s) => highlightedKeys!.has(getSpecimenKey(s)))
+          );
         const marker = L.marker([country.lat, country.lng], {
-          icon: createCountryIcon(country.count, maxCount),
+          icon: createCountryIcon(country.count, maxCount, hasNew),
           title: `${country.countryNameJa}（${country.count}件）`,
-          zIndexOffset: country.count * 10,
+          zIndexOffset: (hasNew ? 5000 : 0) + country.count * 10,
         });
 
         marker.bindTooltip(
-          `<div>${escapeHtml(country.countryNameJa)}（${escapeHtml(country.countryNameEn)}）</div>` +
+          `<div>${escapeHtml(country.countryNameJa)}（${escapeHtml(country.countryNameEn)}）${hasNew ? ' [今回取込あり]' : ''}</div>` +
             `<div style="font-weight:400;color:#cbd5e1;margin-top:2px;">鉱物 ${country.count}件 / 鉱山 ${country.mineCount}ヶ所</div>`,
           {
             direction: 'top',
@@ -156,14 +167,17 @@ export function WorldMapCanvas({
     // 国または鉱山の拡大表示時は、そのエリア内の全鉱山に▲をプロット
     for (const mine of selectedCountry.mines) {
       const isSelected = selectedMine?.mineKey === mine.mineKey;
+      const hasNew =
+        Boolean(highlightedKeys && highlightedKeys.size > 0) &&
+        mine.specimens.some((s) => highlightedKeys!.has(getSpecimenKey(s)));
       const marker = L.marker([mine.displayLat, mine.displayLng], {
-        icon: createMineIcon(mine.count, isSelected),
+        icon: createMineIcon(mine.count, isSelected, hasNew),
         title: `${mine.mineNameJa}（${mine.count}件）`,
-        zIndexOffset: isSelected ? 1000 : mine.count * 10,
+        zIndexOffset: isSelected ? 1000 : (hasNew ? 800 : 0) + mine.count * 10,
       });
 
       marker.bindTooltip(
-        `<div>${escapeHtml(mine.mineNameJa)}</div>` +
+        `<div>${escapeHtml(mine.mineNameJa)}${hasNew ? ' [今回取込あり]' : ''}</div>` +
           `<div style="font-weight:400;color:#cbd5e1;margin-top:2px;">${escapeHtml(mine.countryNameJa)} / 産出鉱物 ${mine.count}件</div>`,
         {
           direction: 'top',
@@ -178,7 +192,7 @@ export function WorldMapCanvas({
 
       marker.addTo(layer);
     }
-  }, [viewMode, countries, selectedCountry, selectedMine, onSelectCountry, onSelectMine]);
+  }, [viewMode, countries, selectedCountry, selectedMine, highlightedKeys, onSelectCountry, onSelectMine]);
 
   // カメラ遷移制御
   useEffect(() => {
