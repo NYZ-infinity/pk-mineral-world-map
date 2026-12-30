@@ -1,9 +1,16 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { ArrowLeft, MapPin } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { computeCountryMarkerDiameter } from '../lib/aggregator';
 import { getSpecimenKey } from '../lib/importDiff';
+import {
+  computeMercatorCanvasSize,
+  OSM_TILE_BOUNDS,
+  WORLD_CENTER,
+  WORLD_MAX_BOUNDS,
+  type MercatorCanvasSize,
+} from '../lib/mapGeometry';
 import type { CountryGroup, MineGroup, ViewMode } from '../types/mineral';
 
 interface WorldMapCanvasProps {
@@ -19,9 +26,6 @@ interface WorldMapCanvasProps {
   onBackToWorld: () => void;
   onClearMineralFilter: () => void;
 }
-
-const WORLD_CENTER: [number, number] = [22, 18];
-const WORLD_ZOOM = 2;
 
 function escapeHtml(text: string): string {
   return text
@@ -82,21 +86,61 @@ export function WorldMapCanvas({
   onBackToWorld,
   onClearMineralFilter,
 }: WorldMapCanvasProps) {
+  const stageRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerLayerRef = useRef<L.LayerGroup | null>(null);
   const lastCameraKeyRef = useRef<string>('');
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  const worldZoomRef = useRef<number>(1.8);
 
-  // Leaflet 初期化
+  const [canvasSize, setCanvasSize] = useState<MercatorCanvasSize | null>(null);
+
+  useEffect(() => {
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
+
+  // 表示エリアの高さ基準でメルカトル図法の1世界キャンバスサイズを算出（拡大・縮小でも不変）
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const updateSize = () => {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const next = computeMercatorCanvasSize(rect.width, rect.height);
+      worldZoomRef.current = next.worldZoom;
+      setCanvasSize((prev) =>
+        prev && prev.width === next.width && prev.height === next.height ? prev : next
+      );
+    };
+
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(stage);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  // Leaflet 初期化（EPSG:3857 メルカトル図法・1世界のみ・重複禁止）
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const initialZoom = worldZoomRef.current;
     const map = L.map(containerRef.current, {
+      crs: L.CRS.EPSG3857,
       center: WORLD_CENTER,
-      zoom: WORLD_ZOOM,
-      minZoom: 2,
+      zoom: initialZoom,
+      minZoom: initialZoom,
       maxZoom: 16,
-      worldCopyJump: true,
+      zoomSnap: 0,
+      zoomDelta: 0.75,
+      wheelPxPerZoomLevel: 90,
+      worldCopyJump: false,
+      maxBounds: L.latLngBounds(WORLD_MAX_BOUNDS),
+      maxBoundsViscosity: 1.0,
       zoomControl: false,
       attributionControl: true,
     });
@@ -104,6 +148,8 @@ export function WorldMapCanvas({
     L.control.zoom({ position: 'topright' }).addTo(map);
 
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      noWrap: true,
+      bounds: OSM_TILE_BOUNDS,
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
@@ -112,18 +158,33 @@ export function WorldMapCanvas({
     mapRef.current = map;
     markerLayerRef.current = markerLayer;
 
-    // 初期表示時のレイアウト崩れ防止
-    const timer = window.setTimeout(() => {
-      map.invalidateSize();
-    }, 100);
-
     return () => {
-      window.clearTimeout(timer);
       map.remove();
       mapRef.current = null;
       markerLayerRef.current = null;
     };
   }, []);
+
+  // キャンバスサイズ確定／リサイズ時に Leaflet のサイズ・最小ズーム・世界地図フィットを同期
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !canvasSize) return;
+
+    const frameId = window.requestAnimationFrame(() => {
+      map.invalidateSize({ animate: false });
+      map.setMinZoom(canvasSize.worldZoom);
+
+      if (viewModeRef.current === 'world') {
+        map.setView(WORLD_CENTER, canvasSize.worldZoom, { animate: false });
+      } else if (map.getZoom() < canvasSize.worldZoom) {
+        map.setZoom(canvasSize.worldZoom, { animate: false });
+      }
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [canvasSize]);
 
   // マーカー描画（世界地図: 国別● / 拡大時: 国内鉱山▲）
   useEffect(() => {
@@ -194,10 +255,10 @@ export function WorldMapCanvas({
     }
   }, [viewMode, countries, selectedCountry, selectedMine, highlightedKeys, onSelectCountry, onSelectMine]);
 
-  // カメラ遷移制御
+  // カメラ遷移制御（キャンバスサイズは維持したまま内部ズーム・移動のみ行う）
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || !canvasSize) return;
 
     const cameraKey =
       viewMode === 'world'
@@ -212,100 +273,109 @@ export function WorldMapCanvas({
     lastCameraKeyRef.current = cameraKey;
 
     if (viewMode === 'world' || !selectedCountry) {
-      map.flyTo(WORLD_CENTER, WORLD_ZOOM, { duration: 0.65 });
+      map.flyTo(WORLD_CENTER, canvasSize.worldZoom, { duration: 0.6 });
       return;
     }
 
     if (viewMode === 'country') {
       const bounds = L.latLngBounds(selectedCountry.bounds);
       map.flyToBounds(bounds, {
-        paddingTopLeft: [48, 72],
-        paddingBottomRight: [48, 48],
+        paddingTopLeft: [40, 64],
+        paddingBottomRight: [40, 40],
         maxZoom: 8,
-        duration: 0.65,
+        duration: 0.6,
       });
       return;
     }
 
     if (viewMode === 'mine' && selectedMine) {
-      const targetZoom = 8;
+      const targetZoom = Math.max(8, canvasSize.worldZoom);
       const point = map.project([selectedMine.displayLat, selectedMine.displayLng], targetZoom);
-      // 下部ギャラリーに▲が隠れないように画面中心を南側へずらす
-      const offsetY = Math.round(map.getSize().y * 0.25);
+      // キャンバス高さが十分あるときのみ下部ドロワー回避のため南側へオフセット
+      const offsetY = canvasSize.height >= 420 ? Math.round(canvasSize.height * 0.25) : 0;
       const shiftedCenter = map.unproject(L.point(point.x, point.y + offsetY), targetZoom);
-      map.flyTo(shiftedCenter, targetZoom, { duration: 0.65 });
+      map.flyTo(shiftedCenter, targetZoom, { duration: 0.6 });
     }
-  }, [viewMode, selectedCountry, selectedMine]);
+  }, [viewMode, selectedCountry, selectedMine, canvasSize]);
 
   const showBackButton = viewMode !== 'world' && selectedCountry !== null;
 
   return (
-    <main className="map-stage">
-      <div ref={containerRef} className="leaflet-host" aria-label="世界の鉱物産地マップ" />
+    <main ref={stageRef} className="map-stage">
+      <div
+        className="map-canvas-frame"
+        style={
+          canvasSize
+            ? { width: `${canvasSize.width}px`, height: `${canvasSize.height}px` }
+            : { width: '100%', height: '100%' }
+        }
+      >
+        <div ref={containerRef} className="leaflet-host" aria-label="世界の鉱物産地マップ" />
 
-      {showBackButton && (
-        <>
-          <button
-            type="button"
-            className="map-back-btn"
-            onClick={onBackToWorld}
-            title="世界地図の表示に戻ります"
-          >
-            <ArrowLeft size={16} />
-            <span>世界地図に戻る</span>
-          </button>
+        {showBackButton && (
+          <>
+            <button
+              type="button"
+              className="map-back-btn"
+              onClick={onBackToWorld}
+              title="世界地図の表示に戻ります"
+            >
+              <ArrowLeft size={16} />
+              <span>世界地図に戻る</span>
+            </button>
 
-          <div className="map-breadcrumb">
-            <MapPin size={13} />
-            <span>{selectedCountry.countryNameJa}</span>
-            {selectedMine && (
+            <div className="map-breadcrumb">
+              <MapPin size={13} />
+              <span>{selectedCountry.countryNameJa}</span>
+              {selectedMine && (
+                <>
+                  <span>/</span>
+                  <span>{selectedMine.mineNameJa}</span>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        {!selectedMine && (
+          <div className="map-legend" aria-hidden="true">
+            {viewMode === 'world' ? (
+              <div className="legend-row">
+                <span className="legend-dot" />
+                <span>産地（国別・円の大きさ＝鉱物数）</span>
+              </div>
+            ) : (
               <>
-                <span>/</span>
-                <span>{selectedMine.mineNameJa}</span>
+                <div className="legend-row">
+                  <span className="legend-triangle" />
+                  <span>鉱山（クリックで鉱物一覧を表示）</span>
+                </div>
+                <div className="legend-row">
+                  <span className="legend-triangle is-selected" />
+                  <span>選択中の鉱山</span>
+                </div>
               </>
             )}
           </div>
-        </>
-      )}
+        )}
 
-      {!selectedMine && (
-        <div className="map-legend" aria-hidden="true">
-          {viewMode === 'world' ? (
-            <div className="legend-row">
-              <span className="legend-dot" />
-              <span>産地（国別・円の大きさ＝鉱物数）</span>
+        {!isLoading && countries.length === 0 && (
+          <div className="map-empty-overlay">
+            <div className="map-empty-card">
+              <p>
+                {mineralFilter
+                  ? `「${mineralFilter}」に該当する産地が見つかりませんでした。`
+                  : '表示できる鉱物産地データがまだ登録されていません。'}
+              </p>
+              {mineralFilter && (
+                <button type="button" className="btn-primary" onClick={onClearMineralFilter}>
+                  絞り込みを解除する
+                </button>
+              )}
             </div>
-          ) : (
-            <>
-              <div className="legend-row">
-                <span className="legend-triangle" />
-                <span>鉱山（クリックで鉱物一覧を表示）</span>
-              </div>
-              <div className="legend-row">
-                <span className="legend-triangle is-selected" />
-                <span>選択中の鉱山</span>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {!isLoading && countries.length === 0 && (
-        <div className="map-empty-overlay">
-          <div className="map-empty-card">
-            <p>
-              {mineralFilter
-                ? `「${mineralFilter}」に該当する産地が見つかりませんでした。`
-                : '表示できる鉱物産地データがまだ登録されていません。'}
-            </p>
-            {mineralFilter && (
-              <button type="button" className="btn-primary" onClick={onClearMineralFilter}>
-                絞り込みを解除する
-              </button>
-            )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </main>
   );
 }
